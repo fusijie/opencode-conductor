@@ -1,13 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import plugin from './plugin/index.js'
 
 const prompt = 'Existing instructions'
-let hook
-await plugin.setup({ session: { hook(name, fn) {
-  assert.equal(name, 'context')
-  hook = fn
-} } })
+async function load(instance = plugin, custom) {
+  const previous = process.env.OPENCODE_CONFIG_DIR
+  const config = mkdtempSync(join(tmpdir(), 'conductor-test-'))
+  try {
+    process.env.OPENCODE_CONFIG_DIR = config
+    if (custom !== undefined) {
+      mkdirSync(join(config, 'opencode-conductor'))
+      writeFileSync(join(config, 'opencode-conductor', 'orchestrator_append.md'), custom)
+    }
+    let callback
+    await instance.setup({ session: { hook(name, fn) {
+      assert.equal(name, 'context')
+      callback = fn
+    } } })
+    return callback
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_DIR
+    else process.env.OPENCODE_CONFIG_DIR = previous
+    rmSync(config, {recursive:true, force:true})
+  }
+}
+const hook = await load()
 
 const user = { role: 'user', content: [{ type: 'text', text: 'test' }] }
 const model = { providerID: 'mock', id: 'some-model' }
@@ -23,11 +44,11 @@ function batch(...calls) {
     result: calls[i][2] === false ? { type: 'content', value: [{ type: 'text', text: 'Exit code: 1' }] } : { type: 'text', value: 'ok' }
   })) }]
 }
-function request(sequence, overrides = {}) {
+function request(sequence, overrides = {}, invoke = hook) {
   const event = { agent: 'orchestrator', sessionID: 's1', model, tools,
     messages: [user, ...sequence.flat()], system: [{ type: 'text', text: prompt }], ...overrides }
   const before = structuredClone(event)
-  hook(event)
+  invoke(event)
   const originalLength = before.system.length
   assert.deepEqual({ ...event, system: event.system.slice(0, originalLength) }, before)
   assert.ok(event.system.length <= originalLength + 2)
@@ -41,6 +62,34 @@ const delegate = batch(['subagent', {agent: 'explorer'}])
 const plan = status => batch(['tasks', { tasks: [{ id: 'a', status }] }])
 const check = ok => batch(['shell', { command: 'npm test' }, ok])
 
+test('bundled Markdown supplies ten sections and tool-aware examples', () => {
+  const [full] = request([])
+  assert.equal(full.match(/^## /gm)?.length, 10)
+  for (const term of ['L1', 'L2', 'L3', 'Examples', 'call tasks', 'subagent']) assert.ok(full.includes(term), term)
+  assert.doesNotMatch(full, /<!--/)
+  const [vanilla] = request([], {tools:{subagent:{}}})
+  assert.match(vanilla, /short plan/)
+  assert.doesNotMatch(vanilla, /<!--|\btasks\b/)
+})
+test('a custom Markdown file replaces the default without suppressing reminders', async () => {
+  const custom = await load(plugin, 'Custom instructions\n<!-- if tasks -->\nPlan here.\n<!-- end -->')
+  const [policy, reminder] = request(scan, {}, custom)
+  assert.match(policy, /Custom instructions[\s\S]*Plan here/)
+  assert.doesNotMatch(policy, /L1|<!--/)
+  assert.match(reminder, /^Conductor:/)
+  assert.doesNotMatch(request([], {tools:{subagent:{}}}, custom)[0], /Plan here/)
+  assert.match(request([], {}, await load(plugin, '   '))[0], /L1/)
+})
+test('missing bundled Markdown does not break requests or disable runtime nudges', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'conductor-no-prompt-'))
+  t.after(() => rmSync(root, {recursive:true, force:true}))
+  mkdirSync(join(root,'plugin'))
+  const entry = join(root, 'plugin', 'index.mjs')
+  copyFileSync(new URL('./plugin/index.js', import.meta.url), entry)
+  const missing = await load((await import(pathToFileURL(entry))).default)
+  assert.deepEqual(request([], {}, missing), [])
+  assert.match(request(scan, {}, missing)[0], /^Conductor:/)
+})
 test('policy works on stock Build and Slim without inspecting model or provider', () => {
   assert.equal(plugin.id, 'opencode-conductor')
   for (const agent of ['build', 'orchestrator']) {

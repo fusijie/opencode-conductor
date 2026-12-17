@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency installer for the opencode-conductor OpenCode plugin.
+// Zero-dependency installer for the opencode-conductor OpenCode plugin package.
 // Usage: node setup.mjs <install|uninstall|status>
 
 import {
@@ -16,8 +16,16 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
-const SOURCE = join(SCRIPT_DIR, 'plugin', 'index.js');
-const TARGET_REL = join('plugins', 'opencode-conductor', 'index.js');
+const TARGET_REL = join('plugins', 'opencode-conductor');
+
+const SOURCES = [
+  { rel: 'package.json', src: join(SCRIPT_DIR, 'package.json') },
+  { rel: join('plugin', 'index.js'), src: join(SCRIPT_DIR, 'plugin', 'index.js') },
+  {
+    rel: join('prompts', 'orchestrator_append.md'),
+    src: join(SCRIPT_DIR, 'prompts', 'orchestrator_append.md'),
+  },
+];
 
 function usage() {
   return [
@@ -50,53 +58,80 @@ function tryLstat(path) {
   }
 }
 
-function loadSource() {
-  try {
-    return readFileSync(SOURCE);
-  } catch (err) {
-    throw new Error(`missing or unreadable source file: ${SOURCE} (${err.code || err.message})`);
-  }
+function loadSources() {
+  return SOURCES.map((entry) => {
+    let content;
+    try {
+      content = readFileSync(entry.src);
+    } catch (err) {
+      throw new Error(`missing or unreadable source file: ${entry.src} (${err.code || err.message})`);
+    }
+    return { ...entry, content };
+  });
 }
 
 function dirConflict(stat, label) {
-  if (stat.isSymbolicLink()) return `${label} is an unmanaged symlink`;
-  return `${label} is not a directory`;
+  return stat.isSymbolicLink() ? `${label} is an unmanaged symlink` : `${label} is not a directory`;
 }
 
-function inspect(configDir, content) {
+function structureConflict(configDir) {
   const pluginsDir = join(configDir, 'plugins');
-  const targetDir = join(pluginsDir, 'opencode-conductor');
-  const target = join(configDir, TARGET_REL);
-
   const pluginsStat = tryLstat(pluginsDir);
   if (pluginsStat && !pluginsStat.isDirectory()) {
-    return { state: 'conflict', target, reason: dirConflict(pluginsStat, 'plugins path') };
+    return dirConflict(pluginsStat, 'plugins path');
   }
 
-  const targetDirStat = tryLstat(targetDir);
-  if (targetDirStat) {
-    if (!targetDirStat.isDirectory()) {
-      return { state: 'conflict', target, reason: dirConflict(targetDirStat, 'target directory') };
+  const targetDir = join(configDir, TARGET_REL);
+  const targetStat = tryLstat(targetDir);
+  if (!targetStat) return null;
+  if (!targetStat.isDirectory()) return dirConflict(targetStat, 'target directory');
+
+  const packageEntries = [
+    ['plugin', 'index.js'],
+    ['prompts', 'orchestrator_append.md'],
+  ];
+  const allowedTop = ['package.json', ...packageEntries.map(([name]) => name)];
+  const unknownTop = readdirSync(targetDir).filter((name) => !allowedTop.includes(name));
+  if (unknownTop.length > 0) {
+    return `target directory contains legacy or unknown entries: ${unknownTop.join(', ')}`;
+  }
+
+  for (const [name, expectedFile] of packageEntries) {
+    const dir = join(targetDir, name);
+    const stat = tryLstat(dir);
+    if (!stat) continue;
+    if (!stat.isDirectory()) return dirConflict(stat, `${name} path`);
+    const unknown = readdirSync(dir).filter((entry) => entry !== expectedFile);
+    if (unknown.length > 0) {
+      return `${name} directory contains unknown entries: ${unknown.join(', ')}`;
     }
-    const foreign = readdirSync(targetDir).filter((name) => name !== 'index.js');
-    if (foreign.length > 0) {
+  }
+  return null;
+}
+
+function inspect(configDir, sources) {
+  const targetDir = join(configDir, TARGET_REL);
+  const conflict = structureConflict(configDir);
+  if (conflict) return { targetDir, conflict };
+
+  const files = sources.map(({ rel, content }) => {
+    const target = join(targetDir, rel);
+    const stat = tryLstat(target);
+    if (!stat) return { target, content, state: 'missing' };
+    if (!stat.isFile()) {
       return {
-        state: 'conflict',
         target,
-        reason: `target directory contains other entries: ${foreign.join(', ')}`,
+        content,
+        state: 'modified',
+        reason: stat.isSymbolicLink() ? 'unmanaged symlink' : 'not a regular file',
       };
     }
-  }
-
-  const targetStat = tryLstat(target);
-  if (!targetStat) return { state: 'missing', target };
-  if (!targetStat.isFile()) {
-    return { state: 'modified', target, reason: 'target is not a regular file' };
-  }
-  const existing = readFileSync(target);
-  return existing.equals(content)
-    ? { state: 'installed', target }
-    : { state: 'modified', target, reason: 'content differs' };
+    const existing = readFileSync(target);
+    return existing.equals(content)
+      ? { target, content, state: 'installed' }
+      : { target, content, state: 'modified', reason: 'content differs' };
+  });
+  return { targetDir, files };
 }
 
 function removeEmptyDir(dir) {
@@ -107,43 +142,96 @@ function removeEmptyDir(dir) {
   }
 }
 
-function install(configDir, content) {
-  const info = inspect(configDir, content);
-  if (info.state === 'installed') {
-    console.log(`unchanged ${info.target}`);
-    return 0;
-  }
-  if (info.state !== 'missing') {
-    console.error(`conflict ${info.target} (${info.reason})`);
+function install(configDir, sources) {
+  const info = inspect(configDir, sources);
+  if (info.conflict) {
+    console.error(`conflict ${info.targetDir} (${info.conflict})`);
     console.error('refusing to install: nothing was changed');
     return 1;
   }
 
-  mkdirSync(dirname(info.target), { recursive: true });
-  // "wx" fails instead of overwriting if a file appeared concurrently.
-  writeFileSync(info.target, content, { flag: 'wx' });
-  console.log(`installed ${info.target}`);
-  return 0;
-}
+  const modified = info.files.filter((file) => file.state === 'modified');
+  if (modified.length > 0) {
+    for (const file of modified) console.error(`conflict ${file.target} (${file.reason})`);
+    console.error('refusing to install: nothing was changed');
+    return 1;
+  }
 
-function uninstall(configDir, content) {
-  const info = inspect(configDir, content);
-  if (info.state === 'missing') {
-    console.log(`missing ${info.target}`);
-  } else if (info.state === 'installed') {
-    unlinkSync(info.target);
-    removeEmptyDir(dirname(info.target));
-    console.log(`removed ${info.target}`);
-  } else {
-    console.log(`kept ${info.target} (${info.state}: ${info.reason}; left untouched)`);
+  const pending = info.files.filter((file) => file.state === 'missing');
+  if (pending.length === 0) {
+    for (const file of info.files) console.log(`unchanged ${file.target}`);
+    return 0;
+  }
+
+  const dirs = [
+    join(configDir, 'plugins'),
+    info.targetDir,
+    join(info.targetDir, 'plugin'),
+    join(info.targetDir, 'prompts'),
+  ];
+  const existed = new Map(dirs.map((dir) => [dir, tryLstat(dir) !== null]));
+  const created = [];
+  try {
+    for (const file of info.files) {
+      if (file.state === 'installed') {
+        console.log(`unchanged ${file.target}`);
+        continue;
+      }
+      mkdirSync(dirname(file.target), { recursive: true });
+      // "wx" fails instead of overwriting if a file appeared concurrently.
+      writeFileSync(file.target, file.content, { flag: 'wx' });
+      created.push(file.target);
+      console.log(`installed ${file.target}`);
+    }
+  } catch (err) {
+    for (const file of created.reverse()) {
+      try {
+        unlinkSync(file);
+      } catch {
+        // Best-effort rollback.
+      }
+    }
+    for (const dir of dirs.slice().reverse()) {
+      if (!existed.get(dir)) removeEmptyDir(dir);
+    }
+    throw err;
   }
   return 0;
 }
 
-function status(configDir, content) {
-  const info = inspect(configDir, content);
+function uninstall(configDir, sources) {
+  const info = inspect(configDir, sources);
+  if (info.conflict) {
+    console.log(`kept ${info.targetDir} (conflict: ${info.conflict}; left untouched)`);
+    return 0;
+  }
+
+  for (const file of info.files) {
+    if (file.state === 'missing') {
+      console.log(`missing ${file.target}`);
+    } else if (file.state === 'installed') {
+      unlinkSync(file.target);
+      console.log(`removed ${file.target}`);
+    } else {
+      console.log(`kept ${file.target} (${file.reason}; left untouched)`);
+    }
+  }
+  removeEmptyDir(join(info.targetDir, 'prompts'));
+  removeEmptyDir(join(info.targetDir, 'plugin'));
+  removeEmptyDir(info.targetDir);
+  return 0;
+}
+
+function status(configDir, sources) {
+  const info = inspect(configDir, sources);
   console.log(`config ${configDir}`);
-  console.log(`${info.state} ${info.target}${info.reason ? ` (${info.reason})` : ''}`);
+  if (info.conflict) {
+    console.log(`conflict ${info.targetDir} (${info.conflict})`);
+    return 0;
+  }
+  for (const file of info.files) {
+    console.log(`${file.state} ${file.target}${file.reason ? ` (${file.reason})` : ''}`);
+  }
   return 0;
 }
 
@@ -155,10 +243,10 @@ function main(argv) {
   }
   try {
     const configDir = resolveConfigDir();
-    const content = loadSource();
-    if (command === 'install') return install(configDir, content);
-    if (command === 'uninstall') return uninstall(configDir, content);
-    return status(configDir, content);
+    const sources = loadSources();
+    if (command === 'install') return install(configDir, sources);
+    if (command === 'uninstall') return uninstall(configDir, sources);
+    return status(configDir, sources);
   } catch (err) {
     console.error(`error: ${err.message}`);
     return 1;

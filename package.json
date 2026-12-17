@@ -1,10 +1,10 @@
 {
   "name": "opencode-conductor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Model-independent planning, delegation and verification guidance for OpenCode V2",
   "type": "module",
   "exports": { ".": "./plugin/index.js" },
-  "files": ["plugin/index.js"],
+  "files": ["plugin/index.js", "prompts/orchestrator_append.md", "README.zh-CN.md"],
   "scripts": { "test": "node --test plugin.test.mjs setup.test.mjs" }
 }

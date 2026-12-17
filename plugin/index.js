@@ -1,19 +1,26 @@
-// OpenCode v2: inspect only the visible turn. No logs, storage or synthetic user turns.
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
 const marker = '<opencode-conductor>'
-function policy(tools) {
-  return [
-    marker,
-    'Respect user scope, existing instructions and permissions. Choose a route per request.',
-    'Direct: answer simple questions or make obvious local edits directly. Verify proportionately.',
-    tools.tasks
-      ? 'Multi-step work: first call tasks with concrete outcomes. At milestones update the full list, keeping blocked work visible.'
-      : 'Multi-step work: keep a short plan in the conversation.',
-    tools.subagent && 'Coordinate: for non-obvious bugs or complex changes, call subagent early for an independent outcome. If the scope is unclear, delegate read-only discovery before broad searches. Choose only agents listed in the tool catalog.',
-    tools.subagent && 'Parallel: for broad reviews or multiple deliverables, dispatch 2–3 independent scopes together if useful. Sequence dependencies and keep writers on separate files. Never force a split or delegate against user instructions.',
-    tools.subagent && 'Specify scope, constraints, acceptance checks and evidence. Do not poll or duplicate work. Reuse the same child for corrections. If delegation fails, continue safely without it.',
-    'Reconcile changes, inspect evidence, verify the integrated result and report gaps. Never claim a check ran without evidence.',
-    '</opencode-conductor>'
-  ].filter(Boolean).join('\n')
+
+// Resolve at plugin setup, never from the project working directory.
+async function loadPolicy() {
+  const config = process.env.OPENCODE_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode')
+  const override = join(config, 'opencode-conductor', 'orchestrator_append.md')
+  const bundled = new URL('../prompts/orchestrator_append.md', import.meta.url)
+  for (const file of [override, bundled]) {
+    const text = await readFile(file, 'utf8').catch(() => '')
+    if (text.trim()) return text.trim()
+  }
+  return ''
+}
+
+function renderPolicy(template, tools) {
+  const body = template.replace(/<!-- if (!?)(tasks|subagent) -->([\s\S]*?)<!-- end -->/g,
+    (_, negate, tool, content) => Boolean(tools[tool]) !== Boolean(negate) ? content : '')
+    .replace(/\n{3,}/g, '\n\n').trim()
+  return body && `${marker}\n${body}\n</opencode-conductor>`
 }
 
 const discovery = new Set(['read', 'glob', 'grep', 'ast_grep_search', 'websearch', 'webfetch'])
@@ -104,13 +111,15 @@ function reminder(messages, tools) {
 export default {
   id: 'opencode-conductor',
   async setup(ctx) {
+    const template = await loadPolicy()
     await ctx.session.hook('context', ({ agent, messages, tools, system }) => {
       if (agent !== 'build' && agent !== 'orchestrator') return
       if (!Array.isArray(messages) || !Array.isArray(system) || (!tools?.tasks && !tools?.subagent)) return
       try {
         const hasPolicy = system.some(p => p.type === 'text' && p.text.includes(marker))
         const text = reminder(messages, tools)
-        if (!hasPolicy) system.push({ type: 'text', text: policy(tools) })
+        const policy = !hasPolicy && renderPolicy(template, tools)
+        if (policy) system.push({ type: 'text', text: policy })
         if (text && !system.some(p => p.text === `Conductor: ${text}`))
           system.push({ type: 'text', text: `Conductor: ${text}` })
       } catch {

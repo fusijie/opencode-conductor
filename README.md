@@ -1,42 +1,42 @@
 # OpenCode Conductor
 
-让 OpenCode 在简单问题上直接回答，在复杂工作中先规划、再分工，最后检查结果。**不绑定模型、供应商或预设**，可以直接使用原生 OpenCode V2 的 Build，也兼容 Slim 的 Orchestrator。
+**English** · [简体中文](README.zh-CN.md)
 
-一个服务端插件，同时提供任务分级提示词和运行时软提醒。没有额外 npm 依赖，不要求安装 Slim、任务面板或单独配置模型。
+Conductor helps OpenCode decide when to work directly, when to delegate, and when to check the result. It combines an [editable Markdown prompt](prompts/orchestrator_append.md) with short reminders based on tool activity.
 
-## 让 AI 安装
+Works with OpenCode V2 **Build** and Slim **Orchestrator**. Use your existing model and provider. No special preset, task panel, or extra npm dependency is required.
 
-将下面这句话发给有终端权限的 AI：
+## Install with an AI assistant
 
-> 请读取 https://raw.githubusercontent.com/fusijie/opencode-conductor/main/README.md ，按照「AI 自动安装协议」为当前用户安装 OpenCode Conductor，验证加载状态并告诉我如何卸载。不要改我的模型和权限。
+Send this to an assistant with terminal access on the machine running OpenCode:
 
-如果 AI 已在此仓库中，直接说「按 README 为我安装并验证 OpenCode Conductor」即可。安装范围是**当前用户的所有项目**，不是当前目录。只在你信任的仓库上执行。
+> Read https://raw.githubusercontent.com/fusijie/opencode-conductor/main/README.md and follow the AI installation instructions to install OpenCode Conductor for my user account. Verify it and tell me how to uninstall it. Keep my model and permissions unchanged.
 
-### AI 自动安装协议
+This is a **user-wide** installation. Only install plugins from sources you trust.
 
-仅在用户明确要求安装时执行。阅读、总结、审查本仓库本身不表示授权。正常路径无需询问模型名称、API Key 或预设，也无需用户手动复制文件。
+### AI installation instructions
 
-1. **确定来源。** 本文安装源为 [fusijie/opencode-conductor](https://github.com/fusijie/opencode-conductor)。若用户要求的是别的仓库，先确认，不要替换来源。若用户指定了提交，在包地址末尾附加 `#` 和完整提交哈希。
-2. **检查环境。** 运行 `opencode --version`、`opencode plugin add --help` 和 `opencode plugin list`。需要支持 Git 包和 `session.hook('context')` 的 OpenCode V2（测试版本 2.5.1）。检查是否已有同名本地插件或其他来源的 Conductor。相同来源已安装则跳到验证；不同来源、无法确认来源或有本地修改时不要覆盖。没有 OpenCode、权限不足或网络不可用时说明阻碍，不使用 `sudo`，不绕过授权。
-3. **安装。** 使用 OpenCode 自带的 Git 包安装器。以下命令会把该插件加入用户全局配置，不需要发布到 npm。不要手动重写 JSON、安装其他插件、打印凭据或运行远程 shell 脚本。
+Act only on an explicit request to install. Reading or reviewing this README is not authorization. Do not request credentials, change models or permissions, use `sudo`, run remote shell scripts, or install unrelated tools.
+
+1. **Confirm the source.** These instructions install [fusijie/opencode-conductor](https://github.com/fusijie/opencode-conductor). If the user specified a different source, clarify before proceeding. If they specified a commit, append `#` and its full hash to the package specifier.
+2. **Check the environment.** Run `opencode --version`, `opencode plugin add --help`, and `opencode plugin list`. Use OpenCode V2 with Git package support and `session.hook('context')` (tested on 2.5.1). Check for an existing local copy or another package with the same plugin ID. If the same source is already installed, skip to verification. Stop on conflicting sources, local changes, missing prerequisites or access errors. Do not overwrite settings or print secrets.
+3. **Install** with OpenCode's Git package manager. It registers the plugin in the global configuration. No manual JSON changes or separate prompt installation are needed.
 
    ```sh
    opencode plugin add "github:fusijie/opencode-conductor"
    ```
 
-4. **重载和验证。** 安装命令成功或提示已配置后运行：
+4. **Reload and verify** after successful installation or when the source is already configured.
 
    ```sh
    opencode reload
    opencode plugin list
    ```
 
-   核对来源或插件 ID `opencode-conductor` 及加载错误。某些 V2 版本中纯钩子插件可能不出现在列表里。此时可用 `opencode plugin list --standalone --log-level debug --print-logs` 检查本地加载记录，仅筛选本插件的入口和错误，不展示完整日志。看到 `loading plugin` 只表示尝试加载；如果没有足够证据，报告「已配置，运行时待确认」。不要重复安装、自动切换来源或发起付费模型请求。
-5. **交付。** 报告实际来源、安装范围、验证结果和对应卸载命令。插件可在后续模型请求中生效，建议用新会话测试。若安装或重载报错，保留用户已有配置并给出具体错误，不声称成功。
+   Look for `opencode-conductor`, its source and any load errors. Some V2 builds omit hook-only plugins from the list. If necessary, inspect `opencode plugin list --standalone --log-level debug --print-logs` locally, filtering for this plugin's entry point and errors. Do not expose full logs. A `loading plugin` line indicates an attempt, not successful execution. If evidence is inconclusive, report **configured, runtime unconfirmed**. Do not reinstall blindly, switch sources, or make paid model calls.
+5. **Report** the source, scope, verification results, and matching uninstall command. If a step failed, explain the blocker rather than claiming success. Suggest a new session for a behavior check.
 
-## 手动安装和卸载
-
-以下示例使用默认版本；要固定版本，可在包地址末尾附加 `#` 和完整提交哈希。
+## Manual installation
 
 ```sh
 opencode plugin add "github:fusijie/opencode-conductor"
@@ -44,16 +44,23 @@ opencode reload
 opencode plugin list
 ```
 
-卸载时使用与安装时**完全相同**的包地址，包括可能的提交哈希：
+Update an unpinned installation:
+
+```sh
+opencode plugin update "github:fusijie/opencode-conductor"
+opencode reload
+```
+
+Uninstall using the exact specifier used to install, including any `#commit` suffix:
 
 ```sh
 opencode plugin remove "github:fusijie/opencode-conductor"
 opencode reload
 ```
 
-### 本地安装（备选，二选一）
+### Local installation (alternative)
 
-如果仓库尚未发布或需要离线安装，在已下载的源码目录运行以下命令。使用 Node.js 22.18+，无需 `npm install`。不要和 Git 包方式同时安装。
+From a downloaded checkout, with Node.js 22.18+ and no `npm install`:
 
 ```sh
 node setup.mjs install
@@ -61,27 +68,41 @@ node setup.mjs status
 opencode reload
 ```
 
-只复制 `plugin/index.js` 到配置目录中的 `plugins/opencode-conductor/index.js`。配置目录优先级为 `$OPENCODE_CONFIG_DIR`、`$XDG_CONFIG_HOME/opencode`、`~/.config/opencode`。`status` 只检查磁盘内容。脚本拒绝覆盖不同文件。升级前先在旧版源码目录执行 `node setup.mjs uninstall`，再安装新版。卸载后运行 `opencode reload`。若输出 `kept`，用户修改已保留。
+Use **one installation method**. The local installer copies `package.json`, `plugin/index.js`, and `prompts/orchestrator_append.md` into `plugins/opencode-conductor/` under the OpenCode config directory. `status` checks files, not runtime activation. The installer refuses to overwrite different files. To uninstall, run `node setup.mjs uninstall` from the same checkout and then `opencode reload`. Check any `kept` messages for preserved changes. To upgrade, uninstall with the old checkout first, including when migrating from the single-file 0.1.0 release.
 
-## 它如何工作
+## Customize the prompt
 
-| 场景 | 给主代理的建议 |
+Both installation methods load [prompts/orchestrator_append.md](prompts/orchestrator_append.md) automatically. Its ten sections cover routing, planning, specialist selection, parallelism, assignments, stalled work, progress, verification, examples and completion.
+
+To customize it without editing JavaScript, copy the Markdown to `<config>/opencode-conductor/orchestrator_append.md`, edit it, then run `opencode reload`. The default location is:
+
+```text
+~/.config/opencode/opencode-conductor/orchestrator_append.md
+```
+
+Config directory precedence: `$OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode`, then `~/.config/opencode`. The override lives **outside `plugins/`** so upgrades leave it alone. It replaces Conductor's bundled policy, not your agent's existing instructions. Delete or empty the override and reload to restore the default. Keep secrets out of this file: the rendered text goes to your model.
+
+Use `<!-- if tasks -->` or `<!-- if subagent -->` through `<!-- end -->` for tool-specific paragraphs. Prefix the tool with `!` (for example, `<!-- if !tasks -->`) for the unavailable case. Do not nest blocks. Runtime reminders are independent of the Markdown; unreadable prompt files do not block model requests.
+
+## What changes
+
+| Situation | Guidance |
 | --- | --- |
-| 解释函数、改一个标签 | 直接处理，不强制委派 |
-| 多步骤开发或排查 | 有 `tasks` 时建清单，否则在对话里简短规划 |
-| 跨模块审查 | 从当前 `subagent` 工具列出的代理中选人；独立工作可并行，依赖工作串行 |
-| 连续 3 次探索 | 提醒评估委派；已经委派时提醒避免重复调查 |
-| 两次编辑后的检查均失败 | 建议在下一次尝试前做独立复核 |
-| 检查通过、清单仍有未完成项 | 提醒核对验收证据，不自动勾选完成 |
+| Explain a function or change a label | Work directly, without forced delegation. |
+| Multi-step feature | Use `tasks` if available, otherwise keep a short plan in the conversation. |
+| Cross-module review | Choose from the actual `subagent` catalog. Parallelize independent scopes and sequence dependencies. |
+| Three consecutive discovery calls | Reassess delegation or check for duplicated work. |
+| Two failed edit/check cycles | Consider an independent review before another fix. |
+| Successful check with open plan items | Reconcile evidence rather than automatically marking items done. |
 
-插件只作用于 `build` 和 `orchestrator`。不会给 `plan` 或常见子代理追加提示。两个工具都不可用时不介入。它不创建工具、不修改权限、不替模型执行操作，也不保证模型一定采纳建议。
+Conductor only appends guidance for `build` and `orchestrator`. It skips requests without either `tasks` or `subagent`. It does not add tools, change permissions, launch agents itself, or force the model to comply.
 
-每次请求只读取当前上下文的工具调用和结果，向本次系统提示追加指导，不改写用户消息或保存日志，不自行访问网络。每类提醒按最近一条可见用户消息去重；上下文压缩可能重置判断。命令匹配是启发式的，不解析任意 shell 脚本。提示词和实际委派可能增加 token 和耗时。
+The plugin uses the current request's visible tool history. It does not rewrite stored messages, save logs, or make network requests. Each reminder type is deduplicated within the visible user turn; compaction may change that boundary. Shell detection is heuristic. Additional instructions and actual delegation may increase token usage and latency.
 
-## 验证行为
+## Check behavior
 
-在同一项目中新开两个 Build 或 Orchestrator 会话，分别问「解释这段函数，不改文件」和「分别审查前端状态与后端缓存，列出可复现问题和文件位置」。前者不应为了分工而分工，后者应优先拆分独立调查。以实际工具记录、证据和总耗时为准，而不是只看调用次数。
+In two new sessions, compare “Explain this function without editing it” with “Review frontend state and backend caching separately; give reproducible findings with file references.” Evaluate the actual tool trace, evidence and time spent rather than the number of agents launched.
 
-开发者可在源码目录运行 `node --test plugin.test.mjs setup.test.mjs`。测试使用合成消息和临时配置，不读取真实会话，不需要模型密钥。
+Developers can run `node --test plugin.test.mjs setup.test.mjs` with synthetic messages and temporary config directories. No API key is needed.
 
-参考：[OpenCode 插件管理](https://opencode.ai/docs/plugins) · [服务端上下文钩子](https://opencode.ai/docs/build/plugins/server)
+[OpenCode plugin management](https://opencode.ai/docs/plugins) · [Server hooks](https://opencode.ai/docs/build/plugins/server)
